@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>魔方計時器</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      button, select, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+
+      :root {
+        --bg: #f2f4f7;
+        --surface: #ffffff;
+        --ink: #131820;
+        --muted: #66707e;
+        --line: #d8dee7;
+        --green: #0d9448;
+        --red: #dc2626;
+        --amber: #c77400;
+        --chip: #e8ecf1;
+        --tint-green: #dcf3e4;
+        --tint-red: #fbe3e1;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0d10;
+          --surface: #15181e;
+          --ink: #f2f4f8;
+          --muted: #98a2b1;
+          --line: #262c36;
+          --green: #2fbf71;
+          --red: #f0564f;
+          --amber: #f5a623;
+          --chip: #1e232c;
+          --tint-green: #0e2b1a;
+          --tint-red: #331512;
+          color-scheme: dark;
+        }
+      }
+
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; height: 100%; }
+      body {
+        height: 100dvh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Outfit", "Noto Sans TC", -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overscroll-behavior: none;
+      }
+      .mono { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+      /* ---------- 全螢幕計時區：整個畫面都能按 ---------- */
+      .timer-zone {
+        position: fixed; inset: 0;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 96px max(12px, env(safe-area-inset-right, 0px)) 84px max(12px, env(safe-area-inset-left, 0px));
+        cursor: pointer; user-select: none; -webkit-user-select: none;
+        touch-action: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+        outline: none; background: var(--bg);
+        transition: background .12s;
+      }
+      .timer-zone.holding { background: var(--tint-red); }
+      .timer-zone.ready { background: var(--tint-green); }
+      .timer-display {
+        font-size: clamp(5rem, 27vw, 16rem);
+        font-weight: 700; line-height: 1; letter-spacing: -.02em;
+        transition: color .08s;
+        pointer-events: none;
+      }
+      .timer-display.long { font-size: clamp(3.6rem, 17.5vw, 11rem); }
+      .timer-zone.inspecting .timer-display { color: var(--amber); }
+      .timer-zone.overtime .timer-display { color: var(--red); }
+      .timer-zone.holding .timer-display { color: var(--red); }
+      .timer-zone.ready .timer-display { color: var(--green); }
+      .timer-state {
+        margin-top: 20px; font-size: 1.05rem; font-weight: 600; color: var(--muted);
+        text-align: center; min-height: 1.5em; pointer-events: none; padding: 0 16px;
+      }
+      .timer-state b { color: var(--ink); }
+      .penalty-flag {
+        display: none; margin-top: 10px; font-weight: 800; font-size: .95rem; color: #fff;
+        background: var(--red); border-radius: 999px; padding: 3px 14px; pointer-events: none;
+      }
+      .timer-zone.overtime .penalty-flag { display: inline-block; }
+
+      /* ---------- 上下兩條簡易控制列（計時時自動隱藏） ---------- */
+      .chrome {
+        position: fixed; left: 0; right: 0; z-index: 10;
+        pointer-events: none;
+        transition: opacity .18s;
+      }
+      .chrome button, .chrome select { pointer-events: auto; }
+      body.busy .chrome { opacity: 0; }
+      body.busy .chrome button, body.busy .chrome select { pointer-events: none; }
+
+      .top {
+        top: 0;
+        display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 10px;
+        padding: calc(14px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
+      }
+      .scramble-text {
+        text-align: center; font-weight: 600; line-height: 1.45; letter-spacing: .02em;
+        font-size: clamp(1.05rem, 4.6vw, 1.6rem);
+        word-break: break-word; padding-top: 4px;
+      }
+      .scramble-text.small { font-size: clamp(.8rem, 3.4vw, 1.05rem); line-height: 1.55; }
+
+      .bottom {
+        bottom: 0;
+        display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+        padding: 0 max(14px, env(safe-area-inset-right, 0px)) calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))) max(14px, env(safe-area-inset-left, 0px));
+      }
+      .summary {
+        text-align: center; color: var(--muted); font-weight: 600; font-size: .92rem;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .ghost-btn, .puzzle-select {
+        border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+        border-radius: 999px; padding: 7px 16px; font: inherit; font-weight: 700; font-size: .95rem;
+        cursor: pointer; -webkit-tap-highlight-color: transparent;
+      }
+      .puzzle-select { appearance: none; -webkit-appearance: none; padding-right: 16px; text-align: center; }
+
+      /* ---------- 紀錄抽屜 ---------- */
+      .drawer-backdrop {
+        position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.45);
+        opacity: 0; pointer-events: none; transition: opacity .2s;
+      }
+      body.drawer-open .drawer-backdrop { opacity: 1; pointer-events: auto; }
+      .drawer {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+        max-width: 760px; margin: 0 auto;
+        max-height: 82dvh; overflow-y: auto; touch-action: pan-y;
+        background: var(--surface); border: 1px solid var(--line); border-bottom: none;
+        border-radius: 22px 22px 0 0;
+        padding: 18px 20px calc(22px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        transform: translateY(105%); transition: transform .25s ease;
+      }
+      body.drawer-open .drawer { transform: translateY(0); }
+      @media (prefers-reduced-motion: reduce) {
+        .drawer, .chrome, .drawer-backdrop, .timer-zone { transition: none; }
+      }
+      .drawer-head { display: flex; align-items: center; gap: 8px; }
+      .drawer-head h2 { margin: 0; flex: 1 1 auto; font-size: 1.05rem; font-weight: 800; }
+      .icon-btn {
+        border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+        border-radius: 999px; padding: 5px 14px; font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer;
+      }
+      .danger { color: var(--red); }
+      .danger.armed { background: var(--red); border-color: var(--red); color: #fff; }
+
+      .settings { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+      .toggle {
+        display: inline-flex; align-items: center; gap: 8px;
+        border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+        border-radius: 999px; padding: 6px 14px 6px 8px; font: inherit; font-weight: 700; font-size: .9rem; cursor: pointer;
+      }
+      .toggle .dot { width: 30px; height: 18px; border-radius: 999px; background: var(--chip); position: relative; flex: none; transition: background .15s; }
+      .toggle .dot::after {
+        content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+        background: var(--muted); transition: transform .15s, background .15s;
+      }
+      .toggle[aria-pressed="true"] { color: var(--ink); }
+      .toggle[aria-pressed="true"] .dot { background: var(--green); }
+      .toggle[aria-pressed="true"] .dot::after { transform: translateX(12px); background: #fff; }
+
+      .stats-grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+        gap: 14px 12px; margin-top: 20px;
+      }
+      .stat .k { font-size: .78rem; color: var(--muted); font-weight: 600; }
+      .stat .v { font-size: 1.4rem; font-weight: 700; line-height: 1.2; }
+      .stat .v.best { color: var(--green); }
+
+      .manual { display: flex; gap: 8px; margin-top: 22px; }
+      .manual input {
+        flex: 1 1 auto; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+        color: var(--ink); font: inherit; padding: 7px 14px;
+      }
+      .manual input::placeholder { color: var(--muted); }
+      .solve-list { list-style: none; margin: 10px 0 0; padding: 0; }
+      .solve { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+      .solve:first-child { border-top: none; }
+      .solve .idx { color: var(--muted); font-size: .82rem; width: 2ch; text-align: right; flex: none; }
+      .solve .time { font-size: 1.15rem; font-weight: 700; min-width: 7ch; }
+      .solve .time.is-best { color: var(--green); }
+      .solve .scr {
+        flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: .78rem; line-height: 1.35;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      .badge { font-size: .7rem; font-weight: 800; border-radius: 5px; padding: 2px 6px; flex: none; }
+      .badge.plus2 { background: var(--amber); color: #fff; }
+      .badge.dnf { background: var(--red); color: #fff; }
+      .solve .acts { display: flex; gap: 4px; flex: none; }
+      .mini-btn {
+        border: 1px solid var(--line); background: var(--chip); color: var(--muted); border-radius: 8px;
+        font: inherit; font-size: .8rem; font-weight: 700; padding: 5px 10px; cursor: pointer; min-width: 38px;
+      }
+      .mini-btn.on-plus2 { background: var(--amber); border-color: var(--amber); color: #fff; }
+      .mini-btn.on-dnf { background: var(--red); border-color: var(--red); color: #fff; }
+      .empty { color: var(--muted); font-size: .95rem; padding: 16px 2px 4px; }
+      .note { margin-top: 18px; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+
+      .toast {
+        position: fixed; left: 50%; z-index: 50;
+        bottom: calc(76px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        transform: translateX(-50%) translateY(12px); background: var(--ink); color: var(--bg);
+        font-weight: 700; font-size: .92rem; border-radius: 999px; padding: 9px 18px;
+        opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap;
+      }
+      .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+      /* ---------- 手機橫向：高度有限，數字改依高度縮放、上下列收緊 ---------- */
+      @media (orientation: landscape) and (max-height: 540px) {
+        .timer-zone {
+          padding: 54px max(12px, env(safe-area-inset-right, 0px)) 52px max(12px, env(safe-area-inset-left, 0px));
+        }
+        .timer-display { font-size: clamp(3.5rem, 36dvh, 11rem); }
+        .timer-display.long { font-size: clamp(2.6rem, 27dvh, 8.5rem); }
+        .timer-state { margin-top: 10px; font-size: .95rem; }
+        .penalty-flag { margin-top: 6px; }
+
+        .top { padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+        .scramble-text { font-size: clamp(.95rem, 2.4vw, 1.3rem); line-height: 1.35; padding-top: 2px; }
+        .scramble-text.small { font-size: clamp(.78rem, 1.9vw, .95rem); line-height: 1.4; }
+        /* Megaminx 公式有七行，橫向排成兩欄才不會壓到計時數字 */
+        body.mega .scramble-text {
+          column-count: 2; column-gap: 28px; text-align: left;
+          font-size: min(1.45vw, .85rem); line-height: 1.45;
+        }
+
+        .bottom { padding-bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+        .summary { font-size: .85rem; }
+        .ghost-btn, .puzzle-select { padding: 4px 14px; font-size: .9rem; }
+
+        .drawer { max-height: 94dvh; padding-top: 14px; }
+        .toast { bottom: calc(60px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 全螢幕計時區 -->
+    <main class="timer-zone" id="timer-zone" tabindex="0" role="button" aria-label="計時區：按住整個螢幕準備，變綠後放開開始；計時中按任意處停止">
+      <div class="timer-display mono" id="timer-display">0.00</div>
+      <div class="penalty-flag" id="penalty-flag">超時 +2</div>
+      <div class="timer-state" id="timer-state">按住螢幕，變<b>綠色</b>後放開開始</div>
+    </main>
+
+    <!-- 上：打亂公式 -->
+    <header class="chrome top">
+      <div class="scramble-text mono" id="scramble-text">—</div>
+      <button class="ghost-btn" id="btn-next-scramble" type="button">換打亂</button>
+    </header>
+
+    <!-- 下：項目 / 摘要 / 紀錄 -->
+    <footer class="chrome bottom">
+      <select class="puzzle-select" id="puzzle-select" aria-label="選擇項目"></select>
+      <div class="summary mono" id="summary">尚無成績</div>
+      <button class="ghost-btn" id="btn-open-drawer" type="button">紀錄</button>
+    </footer>
+
+    <!-- 紀錄抽屜 -->
+    <div class="drawer-backdrop" id="drawer-backdrop"></div>
+    <section class="drawer" id="drawer" aria-label="成績紀錄與設定">
+      <div class="drawer-head">
+        <h2>成績紀錄</h2>
+        <button class="icon-btn" id="btn-copy" type="button">複製成績</button>
+        <button class="icon-btn danger" id="btn-clear" type="button">清除全部</button>
+        <button class="icon-btn" id="btn-close-drawer" type="button" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="settings">
+        <button class="toggle" id="tg-inspection" aria-pressed="true"><span class="dot"></span>觀察時間 15 秒</button>
+        <button class="toggle" id="tg-sound" aria-pressed="true"><span class="dot"></span>提示音</button>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><div class="k">次數</div><div class="v mono" id="st-count">0</div></div>
+        <div class="stat"><div class="k">平均（全部）</div><div class="v mono" id="st-mean">—</div></div>
+        <div class="stat"><div class="k">最佳單次</div><div class="v mono best" id="st-best">—</div></div>
+        <div class="stat"><div class="k">最慢單次</div><div class="v mono" id="st-worst">—</div></div>
+        <div class="stat"><div class="k">目前 Ao5</div><div class="v mono" id="st-ao5">—</div></div>
+        <div class="stat"><div class="k">最佳 Ao5</div><div class="v mono" id="st-ao5best">—</div></div>
+        <div class="stat"><div class="k">目前 Ao12</div><div class="v mono" id="st-ao12">—</div></div>
+        <div class="stat"><div class="k">最佳 Ao12</div><div class="v mono" id="st-ao12best">—</div></div>
+      </div>
+
+      <form class="manual" id="manual-form">
+        <input id="manual-input" class="mono" inputmode="decimal" placeholder="手動輸入成績，例如 12.34 或 1:05.20" aria-label="手動輸入成績" />
+        <button class="icon-btn" type="submit">加入</button>
+      </form>
+      <div class="empty" id="history-empty">還沒有成績。完成一次還原後，成績會出現在這裡。</div>
+      <ol class="solve-list" id="solve-list"></ol>
+
+      <p class="note">
+        Ao5 / Ao12 依 WCA 規則計算：去掉最快與最慢一次後取平均，一次 DNF 視為最慢、兩次 DNF 則該組平均為 DNF。
+        觀察時間超過 15 秒未開始記 +2，超過 17 秒直接 DNF。
+      </p>
+    </section>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script>
+      "use strict";
+      /* ================= helpers ================= */
+      var $ = function (id) { return document.getElementById(id); };
+      function pad2(n) { return (n < 10 ? "0" : "") + n; }
+      function fmt(ms) {
+        if (ms == null || !isFinite(ms)) return "—";
+        var totalCs = Math.round(ms / 10);
+        var cs = totalCs % 100;
+        var totalSec = Math.floor(totalCs / 100);
+        var s = totalSec % 60;
+        var m = Math.floor(totalSec / 60);
+        if (m > 0) return m + ":" + pad2(s) + "." + pad2(cs);
+        return s + "." + pad2(cs);
+      }
+      function fmtAo(v) { return v === "DNF" ? "DNF" : fmt(v); }
+      function randInt(n) { return Math.floor(Math.random() * n); }
+      function pick(arr) { return arr[randInt(arr.length)]; }
+
+      var toastTimer = null;
+      function toast(msg) {
+        var t = $("toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { t.classList.remove("show"); }, 1800);
+      }
+
+      /* ================= sound ================= */
+      var audioCtx = null;
+      function beep(freq, dur) {
+        if (!settings.sound) return;
+        try {
+          if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          if (audioCtx.state === "suspended") audioCtx.resume();
+          var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = "sine"; o.frequency.value = freq || 880;
+          g.gain.setValueAtTime(0.12, audioCtx.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + (dur || 0.12));
+          o.connect(g); g.connect(audioCtx.destination);
+          o.start(); o.stop(audioCtx.currentTime + (dur || 0.12));
+        } catch (e) { /* no audio */ }
+      }
+
+      /* ================= scramble generators ================= */
+      var MODS = ["", "'", "2"];
+      function genAxisScramble(faces, axisOf, len) {
+        var out = [], last = null, lastAxis = null, prevPrevAxis = null;
+        while (out.length < len) {
+          var f = pick(faces), ax = axisOf(f);
+          if (f === last) continue;
+          if (ax === lastAxis && ax === prevPrevAxis) continue;
+          out.push(f + pick(MODS));
+          prevPrevAxis = lastAxis; lastAxis = ax; last = f;
+        }
+        return out.join(" ");
+      }
+      function axisXYZ(f) { return { U: "y", D: "y", L: "x", R: "x", F: "z", B: "z" }[f]; }
+      function axis3(f) { return { U: "y", R: "x", F: "z" }[f]; }
+
+      var GENERATORS = {
+        "3x3": function () { return genAxisScramble(["U","D","L","R","F","B"], axisXYZ, 20); },
+        "2x2": function () { return genAxisScramble(["U","R","F"], axis3, 10); },
+        "4x4": function () {
+          var faces = ["U","D","L","R","F","B","Uw","Dw","Lw","Rw","Fw","Bw"];
+          var out = [], lastBase = null;
+          while (out.length < 40) {
+            var f = pick(faces), base = f.charAt(0);
+            if (base === lastBase) continue;
+            out.push(f + pick(MODS)); lastBase = base;
+          }
+          return out.join(" ");
+        },
+        "5x5": function () {
+          var faces = ["U","D","L","R","F","B","Uw","Dw","Lw","Rw","Fw","Bw","3Uw","3Dw","3Lw","3Rw","3Fw","3Bw"];
+          var out = [], lastBase = null;
+          while (out.length < 60) {
+            var f = pick(faces), base = f.replace("3", "").charAt(0);
+            if (base === lastBase) continue;
+            out.push(f + pick(MODS)); lastBase = base;
+          }
+          return out.join(" ");
+        },
+        "Pyraminx": function () {
+          var main = genAxisScramble(["U","L","R","B"], function (f) { return f; }, 9 + randInt(3)).split(" ");
+          var tips = [];
+          ["u","l","r","b"].forEach(function (t) {
+            var r = randInt(3);
+            if (r === 1) tips.push(t);
+            else if (r === 2) tips.push(t + "'");
+          });
+          return main.concat(tips).join(" ");
+        },
+        "Skewb": function () {
+          var out = [], last = null;
+          while (out.length < 10) {
+            var f = pick(["U","L","R","B"]);
+            if (f === last) continue;
+            out.push(f + pick(["", "'"])); last = f;
+          }
+          return out.join(" ");
+        },
+        "Megaminx": function () {
+          var lines = [];
+          for (var i = 0; i < 7; i++) {
+            var seg = [];
+            for (var j = 0; j < 5; j++) {
+              seg.push("R" + (Math.random() < 0.5 ? "++" : "--"));
+              seg.push("D" + (Math.random() < 0.5 ? "++" : "--"));
+            }
+            seg.push(Math.random() < 0.5 ? "U" : "U'");
+            lines.push(seg.join(" "));
+          }
+          return lines.join("\n");
+        }
+      };
+      var PUZZLES = ["3x3", "2x2", "4x4", "5x5", "Pyraminx", "Megaminx", "Skewb"];
+
+      /* ================= state ================= */
+      var settings = { inspection: true, sound: true };
+      var state = {
+        puzzle: "3x3",
+        scramble: "",
+        phase: "idle", // idle | inspection | holding | running
+        holdFromInspection: false,
+        holdReady: false,
+        holdTimer: null,
+        inspectionStart: 0,
+        inspectionRAF: null,
+        inspectionPenalty: "none", // none | +2
+        beeped8: false, beeped12: false,
+        runStart: 0,
+        runRAF: null,
+        displayMs: 0
+      };
+      var solves = []; // { raw, penalty: none|+2|DNF, scramble, puzzle }
+      var drawerOpen = false;
+
+      function effective(s) {
+        if (s.penalty === "DNF") return Infinity;
+        return s.raw + (s.penalty === "+2" ? 2000 : 0);
+      }
+
+      /* ================= scramble flow ================= */
+      function newScramble() {
+        state.scramble = GENERATORS[state.puzzle]();
+        var el = $("scramble-text");
+        el.textContent = state.scramble;
+        el.classList.toggle("small", state.puzzle === "Megaminx" || state.scramble.length > 90);
+        el.style.whiteSpace = state.puzzle === "Megaminx" ? "pre-line" : "";
+        document.body.classList.toggle("mega", state.puzzle === "Megaminx");
+      }
+
+      /* ================= timer display ================= */
+      var zone = $("timer-zone"), display = $("timer-display"), stateLabel = $("timer-state");
+      function fitDisplay() { display.classList.toggle("long", display.textContent.length > 5); }
+      function setDisplay(ms) { display.textContent = fmt(ms); state.displayMs = ms; fitDisplay(); }
+      function setPhaseUI() {
+        zone.classList.toggle("holding", state.phase === "holding" && !state.holdReady);
+        zone.classList.toggle("ready", state.phase === "holding" && state.holdReady);
+        zone.classList.toggle("inspecting", state.phase === "inspection" || (state.phase === "holding" && state.holdFromInspection));
+        zone.classList.toggle("overtime", state.phase !== "idle" && state.phase !== "running" && state.inspectionPenalty === "+2");
+        /* 觀察／按住／計時中：上下控制列隱藏，整個螢幕都是計時器 */
+        document.body.classList.toggle("busy", state.phase !== "idle");
+      }
+      function setHint(html) { stateLabel.innerHTML = html; }
+
+      /* ================= inspection ================= */
+      function startInspection() {
+        state.phase = "inspection";
+        state.inspectionStart = performance.now();
+        state.inspectionPenalty = "none";
+        state.beeped8 = false; state.beeped12 = false;
+        setHint("觀察中 — 按住螢幕，變<b>綠色</b>後放開");
+        tickInspection();
+      }
+      function tickInspection() {
+        if (state.phase !== "inspection" && !(state.phase === "holding" && state.holdFromInspection)) return;
+        var elapsed = performance.now() - state.inspectionStart;
+        var remain = 15000 - elapsed;
+        if (elapsed >= 8000 && !state.beeped8) { state.beeped8 = true; beep(660, 0.09); }
+        if (elapsed >= 12000 && !state.beeped12) { state.beeped12 = true; beep(660, 0.09); }
+        if (remain < 0) state.inspectionPenalty = "+2";
+        if (elapsed >= 17000) { inspectionDNF(); return; }
+        display.textContent = remain >= 0 ? (Math.ceil(remain / 100) / 10).toFixed(1) : "+" + (Math.floor(-remain / 100) / 10).toFixed(1);
+        fitDisplay();
+        setPhaseUI();
+        state.inspectionRAF = requestAnimationFrame(tickInspection);
+      }
+      function stopInspectionTick() { if (state.inspectionRAF) cancelAnimationFrame(state.inspectionRAF); state.inspectionRAF = null; }
+      function inspectionDNF() {
+        stopInspectionTick();
+        state.phase = "idle";
+        state.inspectionPenalty = "none";
+        beep(220, 0.3);
+        solves.push({ raw: 0, penalty: "DNF", scramble: state.scramble, puzzle: state.puzzle });
+        display.textContent = "DNF"; fitDisplay();
+        setHint("觀察超過 17 秒，記為 <b>DNF</b> — 按住螢幕開始下一題");
+        newScramble(); renderSolves();
+        setPhaseUI();
+      }
+      function cancelInspection() {
+        stopInspectionTick();
+        state.phase = "idle";
+        state.inspectionPenalty = "none";
+        setDisplay(0);
+        setHint("已取消 — 按住螢幕，變<b>綠色</b>後放開開始");
+        setPhaseUI();
+      }
+
+      /* ================= hold / run ================= */
+      var HOLD_MS = 300;
+      function pressStart() {
+        if (state.phase === "running") { stopRun(); return; }
+        if (state.phase === "holding") return;
+        if (state.phase === "idle") {
+          if (settings.inspection) { startInspection(); return; }
+          beginHold(false);
+        } else if (state.phase === "inspection") {
+          beginHold(true);
+        }
+      }
+      function beginHold(fromInspection) {
+        state.phase = "holding";
+        state.holdFromInspection = fromInspection;
+        state.holdReady = false;
+        setHint("按住…變綠色後放開");
+        setPhaseUI();
+        state.holdTimer = setTimeout(function () {
+          state.holdReady = true;
+          beep(990, 0.06);
+          setHint("<b>放開開始！</b>");
+          setPhaseUI();
+        }, HOLD_MS);
+      }
+      function pressEnd() {
+        if (state.phase !== "holding") return;
+        clearTimeout(state.holdTimer);
+        if (state.holdReady) {
+          startRun();
+        } else {
+          state.phase = state.holdFromInspection ? "inspection" : "idle";
+          if (state.phase === "inspection") { setHint("觀察中 — 按住螢幕，變<b>綠色</b>後放開"); tickInspection(); }
+          else { setDisplay(0); setHint("按住螢幕，變<b>綠色</b>後放開開始"); }
+          state.holdFromInspection = false;
+          setPhaseUI();
+        }
+      }
+      function startRun() {
+        stopInspectionTick();
+        state.phase = "running";
+        state.runStart = performance.now();
+        setPhaseUI();
+        setHint("計時中 — 按螢幕任意處停止");
+        (function tick() {
+          if (state.phase !== "running") return;
+          setDisplay(performance.now() - state.runStart);
+          state.runRAF = requestAnimationFrame(tick);
+        })();
+      }
+      function stopRun() {
+        var ms = performance.now() - state.runStart;
+        if (state.runRAF) cancelAnimationFrame(state.runRAF);
+        state.phase = "idle";
+        setDisplay(ms);
+        var pen = state.inspectionPenalty;
+        solves.push({ raw: ms, penalty: pen, scramble: state.scramble, puzzle: state.puzzle });
+        state.inspectionPenalty = "none";
+        beep(880, 0.08);
+        setHint("成績 <b>" + fmt(effective(solves[solves.length - 1])) + "</b>" + (pen === "+2" ? "（含觀察超時 +2）" : "") + " — 按住螢幕開始下一題");
+        newScramble(); renderSolves();
+        setPhaseUI();
+      }
+
+      /* ================= drawer ================= */
+      function openDrawer() {
+        if (state.phase !== "idle") return;
+        drawerOpen = true;
+        document.body.classList.add("drawer-open");
+      }
+      function closeDrawer() {
+        drawerOpen = false;
+        document.body.classList.remove("drawer-open");
+      }
+      $("btn-open-drawer").addEventListener("click", openDrawer);
+      $("btn-close-drawer").addEventListener("click", closeDrawer);
+
+      /* ================= input：整個螢幕都能按 ================= */
+      document.addEventListener("pointerdown", function (e) {
+        if (drawerOpen) {
+          if (!e.target.closest(".drawer")) closeDrawer();
+          return;
+        }
+        if (e.target.closest("button, select, input, textarea, a")) return;
+        e.preventDefault();
+        pressStart();
+      });
+      window.addEventListener("pointerup", function () { if (!drawerOpen) pressEnd(); });
+      window.addEventListener("pointercancel", function () { if (!drawerOpen) pressEnd(); });
+      document.addEventListener("contextmenu", function (e) {
+        if (!e.target.closest(".drawer")) e.preventDefault();
+      });
+      /* 按鈕點完立刻失焦，避免空白鍵又觸發按鈕 */
+      document.addEventListener("click", function (e) {
+        var b = e.target.closest("button");
+        if (b) b.blur();
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        if (drawerOpen) {
+          if (e.code === "Escape") closeDrawer();
+          return;
+        }
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (!e.repeat) pressStart();
+        } else if (e.code === "Escape") {
+          if (state.phase === "inspection") cancelInspection();
+          else if (state.phase === "holding" && state.holdFromInspection) { clearTimeout(state.holdTimer); state.phase = "inspection"; state.holdFromInspection = false; tickInspection(); setPhaseUI(); }
+        } else if (state.phase === "running") {
+          stopRun();
+        }
+      });
+      document.addEventListener("keyup", function (e) {
+        if (e.code === "Space" && !drawerOpen) { e.preventDefault(); pressEnd(); }
+      });
+
+      /* ================= controls ================= */
+      var puzzleSelect = $("puzzle-select");
+      PUZZLES.forEach(function (p) {
+        var o = document.createElement("option");
+        o.value = p; o.textContent = p;
+        puzzleSelect.appendChild(o);
+      });
+      puzzleSelect.value = state.puzzle;
+      puzzleSelect.addEventListener("change", function () {
+        puzzleSelect.blur();
+        if (state.phase !== "idle") { puzzleSelect.value = state.puzzle; return; }
+        state.puzzle = puzzleSelect.value;
+        newScramble();
+        setDisplay(0);
+        setHint("已切換到 <b>" + state.puzzle + "</b> — 按住螢幕開始");
+      });
+      function wireToggle(id, key) {
+        var el = $(id);
+        el.addEventListener("click", function () {
+          settings[key] = !settings[key];
+          el.setAttribute("aria-pressed", settings[key] ? "true" : "false");
+        });
+      }
+      wireToggle("tg-inspection", "inspection");
+      wireToggle("tg-sound", "sound");
+      $("btn-next-scramble").addEventListener("click", function () {
+        if (state.phase !== "idle") return;
+        newScramble(); toast("已換新的打亂公式");
+      });
+
+      /* ================= stats ================= */
+      function aoOf(window_) {
+        var dnfs = window_.filter(function (t) { return !isFinite(t); }).length;
+        if (dnfs >= 2) return "DNF";
+        var sorted = window_.slice().sort(function (a, b) { return a - b; });
+        var mid = sorted.slice(1, sorted.length - 1);
+        var sum = mid.reduce(function (a, b) { return a + b; }, 0);
+        return sum / mid.length;
+      }
+      function currentAo(n) {
+        if (solves.length < n) return null;
+        return aoOf(solves.slice(-n).map(effective));
+      }
+      function bestAo(n) {
+        if (solves.length < n) return null;
+        var best = null;
+        for (var i = 0; i + n <= solves.length; i++) {
+          var v = aoOf(solves.slice(i, i + n).map(effective));
+          if (v !== "DNF" && (best === null || v < best)) best = v;
+        }
+        return best === null ? "DNF" : best;
+      }
+      function renderStats() {
+        $("st-count").textContent = solves.length;
+        var valid = solves.map(effective).filter(isFinite);
+        $("st-mean").textContent = valid.length ? fmt(valid.reduce(function (a, b) { return a + b; }, 0) / valid.length) : "—";
+        $("st-best").textContent = valid.length ? fmt(Math.min.apply(null, valid)) : "—";
+        $("st-worst").textContent = valid.length ? fmt(Math.max.apply(null, valid)) : "—";
+        var a5 = currentAo(5), a5b = bestAo(5), a12 = currentAo(12), a12b = bestAo(12);
+        $("st-ao5").textContent = a5 === null ? "—" : fmtAo(a5);
+        $("st-ao5best").textContent = a5b === null ? "—" : fmtAo(a5b);
+        $("st-ao12").textContent = a12 === null ? "—" : fmtAo(a12);
+        $("st-ao12best").textContent = a12b === null ? "—" : fmtAo(a12b);
+        /* 底部一行摘要 */
+        if (!solves.length) {
+          $("summary").textContent = "尚無成績";
+        } else {
+          var parts = [solves.length + " 次"];
+          if (valid.length) parts.push("最佳 " + fmt(Math.min.apply(null, valid)));
+          if (a5 !== null) parts.push("Ao5 " + fmtAo(a5));
+          $("summary").textContent = parts.join(" · ");
+        }
+      }
+
+      /* ================= history ================= */
+      function renderSolves() {
+        var list = $("solve-list");
+        list.innerHTML = "";
+        $("history-empty").style.display = solves.length ? "none" : "";
+        var valid = solves.map(effective).filter(isFinite);
+        var best = valid.length ? Math.min.apply(null, valid) : null;
+        solves.map(function (s, i) { return { s: s, i: i }; }).reverse().forEach(function (row) {
+          var s = row.s, eff = effective(s);
+          var li = document.createElement("li");
+          li.className = "solve";
+          var badge = s.penalty === "+2" ? '<span class="badge plus2">+2</span>' : s.penalty === "DNF" ? '<span class="badge dnf">DNF</span>' : "";
+          li.innerHTML =
+            '<span class="idx mono">' + (row.i + 1) + '.</span>' +
+            '<span class="time mono' + (isFinite(eff) && eff === best ? " is-best" : "") + '">' + (s.penalty === "DNF" ? "DNF" : fmt(eff)) + "</span>" +
+            badge +
+            '<span class="scr mono">' + s.scramble.replace(/</g, "&lt;") + "</span>";
+          var acts = document.createElement("span");
+          acts.className = "acts";
+          var b2 = document.createElement("button");
+          b2.className = "mini-btn" + (s.penalty === "+2" ? " on-plus2" : "");
+          b2.textContent = "+2"; b2.title = "切換 +2 判罰";
+          b2.addEventListener("click", function () {
+            s.penalty = s.penalty === "+2" ? "none" : "+2";
+            renderSolves();
+          });
+          var bd = document.createElement("button");
+          bd.className = "mini-btn" + (s.penalty === "DNF" ? " on-dnf" : "");
+          bd.textContent = "DNF"; bd.title = "切換 DNF";
+          bd.addEventListener("click", function () {
+            s.penalty = s.penalty === "DNF" ? "none" : "DNF";
+            renderSolves();
+          });
+          var bx = document.createElement("button");
+          bx.className = "mini-btn"; bx.textContent = "✕"; bx.title = "刪除這筆成績";
+          bx.addEventListener("click", function () {
+            solves.splice(row.i, 1);
+            renderSolves();
+          });
+          acts.appendChild(b2); acts.appendChild(bd); acts.appendChild(bx);
+          li.appendChild(acts);
+          list.appendChild(li);
+        });
+        renderStats();
+      }
+
+      /* clear (two-step confirm) */
+      var clearBtn = $("btn-clear"), clearArmed = null;
+      clearBtn.addEventListener("click", function () {
+        if (!solves.length) { toast("目前沒有成績"); return; }
+        if (clearArmed) {
+          clearTimeout(clearArmed); clearArmed = null;
+          solves = []; renderSolves();
+          clearBtn.textContent = "清除全部"; clearBtn.classList.remove("armed");
+          toast("已清除全部成績");
+        } else {
+          clearBtn.textContent = "再按一次確認清除"; clearBtn.classList.add("armed");
+          clearArmed = setTimeout(function () {
+            clearArmed = null; clearBtn.textContent = "清除全部"; clearBtn.classList.remove("armed");
+          }, 2600);
+        }
+      });
+
+      /* copy results */
+      $("btn-copy").addEventListener("click", function () {
+        if (!solves.length) { toast("目前沒有成績可複製"); return; }
+        var lines = ["魔方計時器成績（" + state.puzzle + "）"];
+        solves.forEach(function (s, i) {
+          lines.push((i + 1) + ". " + (s.penalty === "DNF" ? "DNF" : fmt(effective(s))) + (s.penalty === "+2" ? " (+2)" : "") + "  " + s.scramble.replace(/\n/g, " / "));
+        });
+        var a5 = currentAo(5), a12 = currentAo(12);
+        if (a5 !== null) lines.push("Ao5: " + fmtAo(a5));
+        if (a12 !== null) lines.push("Ao12: " + fmtAo(a12));
+        var text = lines.join("\n");
+        function done() { toast("成績已複製"); }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+        } else fallback();
+        function fallback() {
+          var ta = document.createElement("textarea");
+          ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); done(); } catch (e) { toast("複製失敗，請手動選取紀錄"); }
+          document.body.removeChild(ta);
+        }
+      });
+
+      /* manual entry */
+      $("manual-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var v = $("manual-input").value.trim();
+        if (!v) return;
+        var ms = parseManual(v);
+        if (ms === null) { toast("格式不正確，請輸入如 12.34 或 1:05.20"); return; }
+        solves.push({ raw: ms, penalty: "none", scramble: state.scramble, puzzle: state.puzzle });
+        $("manual-input").value = "";
+        renderSolves();
+        toast("已加入成績 " + fmt(ms));
+      });
+      function parseManual(v) {
+        var m = v.match(/^(?:(\d+):)?(\d{1,2})(?:\.(\d{1,3}))?$/);
+        if (!m) return null;
+        var min = parseInt(m[1] || "0", 10), sec = parseInt(m[2], 10);
+        if (sec >= 60 && m[1]) return null;
+        var frac = m[3] ? parseInt((m[3] + "000").slice(0, 3), 10) : 0;
+        return min * 60000 + sec * 1000 + frac;
+      }
+
+      /* ================= init ================= */
+      newScramble();
+      renderSolves();
+    </script>
+  </body>
+</html>
