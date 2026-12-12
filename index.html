@@ -18,12 +18,14 @@
         --ink: #131820;
         --muted: #66707e;
         --line: #d8dee7;
-        --green: #0d9448;
-        --red: #dc2626;
+        --green: #0a7a3d;
+        --red: #c81e1e;
+        --blue: #1d4ed8;
         --amber: #c77400;
         --chip: #e8ecf1;
-        --tint-green: #dcf3e4;
-        --tint-red: #fbe3e1;
+        --tint-green: #bdeccb;
+        --tint-red: #fbd0cc;
+        --tint-blue: #cfe2ff;
         color-scheme: light;
       }
       @media (prefers-color-scheme: dark) {
@@ -35,10 +37,12 @@
           --line: #262c36;
           --green: #2fbf71;
           --red: #f0564f;
+          --blue: #5b9bff;
           --amber: #f5a623;
           --chip: #1e232c;
-          --tint-green: #0e2b1a;
-          --tint-red: #331512;
+          --tint-green: #0e3d22;
+          --tint-red: #4a1712;
+          --tint-blue: #102f5c;
           color-scheme: dark;
         }
       }
@@ -66,6 +70,7 @@
         outline: none; background: var(--bg);
         transition: background .12s;
       }
+      .timer-zone.holding-blue { background: var(--tint-blue); }
       .timer-zone.holding { background: var(--tint-red); }
       .timer-zone.ready { background: var(--tint-green); }
       .timer-display {
@@ -77,8 +82,12 @@
       .timer-display.long { font-size: clamp(3.6rem, 17.5vw, 11rem); }
       .timer-zone.inspecting .timer-display { color: var(--amber); }
       .timer-zone.overtime .timer-display { color: var(--red); }
+      .timer-zone.holding-blue .timer-display { color: var(--blue); }
       .timer-zone.holding .timer-display { color: var(--red); }
       .timer-zone.ready .timer-display { color: var(--green); }
+      .timer-zone.holding-blue .timer-state,
+      .timer-zone.holding .timer-state,
+      .timer-zone.ready .timer-state { color: var(--ink); }
       .timer-state {
         margin-top: 20px; font-size: 1.05rem; font-weight: 600; color: var(--muted);
         text-align: center; min-height: 1.5em; pointer-events: none; padding: 0 16px;
@@ -285,10 +294,10 @@
   </head>
   <body>
     <!-- 全螢幕計時區 -->
-    <main class="timer-zone" id="timer-zone" tabindex="0" role="button" aria-label="計時區：按住整個螢幕準備，變綠後放開開始；計時中按任意處停止">
+    <main class="timer-zone" id="timer-zone" tabindex="0" role="button" aria-label="計時區：按住整個螢幕，先變藍色，等變綠色再放開開始觀察；觀察中按住先變紅色，等變綠色再放開開始計時；計時中按任意處停止">
       <div class="timer-display mono" id="timer-display">0.00</div>
       <div class="penalty-flag" id="penalty-flag">超時 +2</div>
-      <div class="timer-state" id="timer-state">按住螢幕，變<b>綠色</b>後放開開始</div>
+      <div class="timer-state" id="timer-state">按住螢幕：先變<b>藍色</b>，等變<b>綠色</b>再放開開始觀察</div>
     </main>
 
     <!-- 上：打亂公式 -->
@@ -339,6 +348,7 @@
       <ol class="solve-list" id="solve-list"></ol>
 
       <p class="note">
+        防誤觸：待機時按住先變藍色、變綠色後放開才開始觀察；觀察中按住先變紅色、變綠色後放開才開始計時。變綠前放開不會觸發任何開始。
         Ao5 / Ao12 依 WCA 規則計算：去掉最快與最慢一次後取平均，一次 DNF 視為最慢、兩次 DNF 則該組平均為 DNF。
         觀察時間超過 15 秒未開始記 +2，超過 17 秒直接 DNF。
       </p>
@@ -487,10 +497,14 @@
         scramble: "",
         phase: "idle", // idle | inspection | holding | running
         holdFromInspection: false,
+        holdPurpose: null, // inspection | run
         holdReady: false,
         holdTimer: null,
+        preHoldDisplay: "",
+        preHoldHint: "",
         inspectionStart: 0,
         inspectionRAF: null,
+        inspectionTicking: false,
         inspectionPenalty: "none", // none | +2
         beeped8: false, beeped12: false,
         runStart: 0,
@@ -521,26 +535,43 @@
       function fitDisplay() { display.classList.toggle("long", display.textContent.length > 5); }
       function setDisplay(ms) { display.textContent = fmt(ms); state.displayMs = ms; fitDisplay(); }
       function setPhaseUI() {
-        zone.classList.toggle("holding", state.phase === "holding" && !state.holdReady);
+        /* 藍：待機按住確認中（還沒開始觀察）；紅：觀察中按住準備；綠：放開才生效 */
+        zone.classList.toggle("holding-blue", state.phase === "holding" && !state.holdFromInspection && !state.holdReady);
+        zone.classList.toggle("holding", state.phase === "holding" && state.holdFromInspection && !state.holdReady);
         zone.classList.toggle("ready", state.phase === "holding" && state.holdReady);
         zone.classList.toggle("inspecting", state.phase === "inspection" || (state.phase === "holding" && state.holdFromInspection));
         zone.classList.toggle("overtime", state.phase !== "idle" && state.phase !== "running" && state.inspectionPenalty === "+2");
-        /* 觀察／按住／計時中：上下控制列隱藏，整個螢幕都是計時器 */
-        document.body.classList.toggle("busy", state.phase !== "idle");
+        /* 觀察／紅色準備／計時中：上下控制列隱藏。藍色確認時還沒開始，
+           控制列與打亂公式保持可見，短按誤觸也不會閃爍。 */
+        document.body.classList.toggle("busy",
+          state.phase === "inspection" || state.phase === "running" ||
+          (state.phase === "holding" && state.holdFromInspection));
       }
       function setHint(html) { stateLabel.innerHTML = html; }
 
       /* ================= inspection ================= */
       function startInspection() {
         state.phase = "inspection";
+        state.holdPurpose = null;
+        state.holdFromInspection = false;
+        state.holdReady = false;
         state.inspectionStart = performance.now();
         state.inspectionPenalty = "none";
         state.beeped8 = false; state.beeped12 = false;
-        setHint("觀察中 — 按住螢幕，變<b>綠色</b>後放開");
+        setHint("觀察中 — 按住螢幕：先變<b>紅色</b>，等變<b>綠色</b>再放開開始計時");
+        setPhaseUI();
         tickInspection();
       }
       function tickInspection() {
-        if (state.phase !== "inspection" && !(state.phase === "holding" && state.holdFromInspection)) return;
+        if (state.inspectionTicking) return;
+        state.inspectionTicking = true;
+        inspectionLoop();
+      }
+      function inspectionLoop() {
+        if (state.phase !== "inspection" && !(state.phase === "holding" && state.holdFromInspection)) {
+          state.inspectionTicking = false;
+          return;
+        }
         var elapsed = performance.now() - state.inspectionStart;
         var remain = 15000 - elapsed;
         if (elapsed >= 8000 && !state.beeped8) { state.beeped8 = true; beep(660, 0.09); }
@@ -550,69 +581,111 @@
         display.textContent = remain >= 0 ? (Math.ceil(remain / 100) / 10).toFixed(1) : "+" + (Math.floor(-remain / 100) / 10).toFixed(1);
         fitDisplay();
         setPhaseUI();
-        state.inspectionRAF = requestAnimationFrame(tickInspection);
+        state.inspectionRAF = requestAnimationFrame(inspectionLoop);
       }
-      function stopInspectionTick() { if (state.inspectionRAF) cancelAnimationFrame(state.inspectionRAF); state.inspectionRAF = null; }
+      function stopInspectionTick() {
+        if (state.inspectionRAF) cancelAnimationFrame(state.inspectionRAF);
+        state.inspectionRAF = null;
+        state.inspectionTicking = false;
+      }
+      function clearHold() {
+        clearTimeout(state.holdTimer);
+        state.holdTimer = null;
+        state.holdReady = false;
+        state.holdPurpose = null;
+        state.holdFromInspection = false;
+      }
       function inspectionDNF() {
         stopInspectionTick();
+        clearHold();
         state.phase = "idle";
         state.inspectionPenalty = "none";
         beep(220, 0.3);
         solves.push({ raw: 0, penalty: "DNF", scramble: state.scramble, puzzle: state.puzzle });
         display.textContent = "DNF"; fitDisplay();
-        setHint("觀察超過 17 秒，記為 <b>DNF</b> — 按住螢幕開始下一題");
+        setHint("觀察超過 17 秒，記為 <b>DNF</b> — 按住螢幕，變<b>綠色</b>後放開開始下一題");
         newScramble(); renderSolves();
         setPhaseUI();
       }
       function cancelInspection() {
         stopInspectionTick();
+        clearHold();
         state.phase = "idle";
         state.inspectionPenalty = "none";
         setDisplay(0);
-        setHint("已取消 — 按住螢幕，變<b>綠色</b>後放開開始");
+        setHint("已取消 — 按住螢幕：先變<b>藍色</b>，等變<b>綠色</b>再放開開始觀察");
         setPhaseUI();
       }
 
-      /* ================= hold / run ================= */
-      var HOLD_MS = 300;
+      /* ================= hold / run：兩段式防誤觸 =================
+         待機按住 → 藍色（確認中）→ 變綠色後放開 → 開始觀察
+         觀察中按住 → 紅色（準備中）→ 變綠色後放開 → 開始計時
+         變綠前放開（短按／誤觸）一律取消，不開始任何東西。 */
+      var HOLD_MS = 450;
       function pressStart() {
         if (state.phase === "running") { stopRun(); return; }
         if (state.phase === "holding") return;
         if (state.phase === "idle") {
-          if (settings.inspection) { startInspection(); return; }
-          beginHold(false);
+          /* 不再一按就開始觀察：先藍色確認，變綠放開才開始 */
+          beginHold(false, settings.inspection ? "inspection" : "run");
         } else if (state.phase === "inspection") {
-          beginHold(true);
+          beginHold(true, "run");
         }
       }
-      function beginHold(fromInspection) {
+      function beginHold(fromInspection, purpose) {
         state.phase = "holding";
         state.holdFromInspection = fromInspection;
+        state.holdPurpose = purpose;
         state.holdReady = false;
-        setHint("按住…變綠色後放開");
+        if (!fromInspection) {
+          /* 記下原本的數字與提示，短按取消時原樣還原，什麼都不發生 */
+          state.preHoldDisplay = display.textContent;
+          state.preHoldHint = stateLabel.innerHTML;
+        }
+        if (purpose === "inspection") {
+          setHint("按住確認中…等變<b>綠色</b>再放開開始觀察（太早放開不會開始）");
+        } else if (fromInspection) {
+          setHint("按住準備中…等變<b>綠色</b>再放開開始計時（太早放開回到觀察）");
+        } else {
+          setHint("按住確認中…等變<b>綠色</b>再放開開始計時（太早放開不會開始）");
+        }
         setPhaseUI();
+        clearTimeout(state.holdTimer);
         state.holdTimer = setTimeout(function () {
+          if (state.phase !== "holding") return;
           state.holdReady = true;
           beep(990, 0.06);
-          setHint("<b>放開開始！</b>");
+          setHint(state.holdPurpose === "inspection" ? "<b>放開開始觀察！</b>" : "<b>放開開始計時！</b>");
           setPhaseUI();
         }, HOLD_MS);
       }
       function pressEnd() {
         if (state.phase !== "holding") return;
-        clearTimeout(state.holdTimer);
-        if (state.holdReady) {
-          startRun();
-        } else {
-          state.phase = state.holdFromInspection ? "inspection" : "idle";
-          if (state.phase === "inspection") { setHint("觀察中 — 按住螢幕，變<b>綠色</b>後放開"); tickInspection(); }
-          else { setDisplay(0); setHint("按住螢幕，變<b>綠色</b>後放開開始"); }
-          state.holdFromInspection = false;
-          setPhaseUI();
+        var purpose = state.holdPurpose;
+        var fromInspection = state.holdFromInspection;
+        var ready = state.holdReady;
+        clearHold();
+        if (ready) {
+          if (purpose === "inspection") startInspection();
+          else startRun();
+          return;
         }
+        /* 變綠前放開 = 誤觸／短按：取消，回到原本狀態 */
+        if (fromInspection) {
+          state.phase = "inspection";
+          setHint("觀察中 — 按住螢幕：先變<b>紅色</b>，等變<b>綠色</b>再放開開始計時");
+          tickInspection();
+        } else {
+          state.phase = "idle";
+          display.textContent = state.preHoldDisplay || "0.00";
+          fitDisplay();
+          setHint(state.preHoldHint || "按住螢幕：先變<b>藍色</b>，等變<b>綠色</b>再放開開始觀察");
+        }
+        setPhaseUI();
       }
       function startRun() {
         stopInspectionTick();
+        clearHold();
         state.phase = "running";
         state.runStart = performance.now();
         setPhaseUI();
@@ -632,7 +705,7 @@
         solves.push({ raw: ms, penalty: pen, scramble: state.scramble, puzzle: state.puzzle });
         state.inspectionPenalty = "none";
         beep(880, 0.08);
-        setHint("成績 <b>" + fmt(effective(solves[solves.length - 1])) + "</b>" + (pen === "+2" ? "（含觀察超時 +2）" : "") + " — 按住螢幕開始下一題");
+        setHint("成績 <b>" + fmt(effective(solves[solves.length - 1])) + "</b>" + (pen === "+2" ? "（含觀察超時 +2）" : "") + " — 按住螢幕，變<b>綠色</b>後放開開始下一題");
         newScramble(); renderSolves();
         setPhaseUI();
       }
@@ -684,7 +757,7 @@
           if (!e.repeat) pressStart();
         } else if (e.code === "Escape") {
           if (state.phase === "inspection") cancelInspection();
-          else if (state.phase === "holding" && state.holdFromInspection) { clearTimeout(state.holdTimer); state.phase = "inspection"; state.holdFromInspection = false; tickInspection(); setPhaseUI(); }
+          else if (state.phase === "holding" && state.holdFromInspection) { clearHold(); state.phase = "inspection"; setHint("觀察中 — 按住螢幕：先變<b>紅色</b>，等變<b>綠色</b>再放開開始計時"); tickInspection(); setPhaseUI(); }
         } else if (state.phase === "running") {
           stopRun();
         }
@@ -707,7 +780,7 @@
         state.puzzle = puzzleSelect.value;
         newScramble();
         setDisplay(0);
-        setHint("已切換到 <b>" + state.puzzle + "</b> — 按住螢幕開始");
+        setHint("已切換到 <b>" + state.puzzle + "</b> — 按住螢幕，變<b>綠色</b>後放開開始");
       });
       function wireToggle(id, key) {
         var el = $(id);
